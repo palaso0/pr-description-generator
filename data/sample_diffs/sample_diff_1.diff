@@ -1,0 +1,52 @@
+diff --git a/apps/auth/middleware.py b/apps/auth/middleware.py
+new file mode 100644
+index 0000000..abc1234
+--- /dev/null
++++ b/apps/auth/middleware.py
+@@ -0,0 +1,45 @@
++from django.utils import timezone
++from django.conf import settings
++from django.core.cache import cache
++
++
++class RateLimitMiddleware:
++    def __init__(self, get_response):
++        self.get_response = get_response
++
++    def __call__(self, request):
++        if request.path == "/api/login/":
++            ip = request.META.get("REMOTE_ADDR")
++            key = f"rate_limit:login:{ip}"
++            attempts = cache.get(key, 0)
++            if attempts >= settings.LOGIN_RATE_LIMIT_MAX:
++                from django.http import HttpResponseTooManyRequests
++                return HttpResponseTooManyRequests(
++                    {"error": "Rate limit exceeded", "retry_after": 60},
++                    content_type="application/json",
++                )
++            cache.set(key, attempts + 1, timeout=60)
++        return self.get_response(request)
++
++diff --git a/apps/auth/tests/test_rate_limit.py b/apps/auth/tests/test_rate_limit.py
++new file mode 100644
++index 0000000..def5678
++--- /dev/null
++++ b/apps/auth/tests/test_rate_limit.py
+@@ -0,0 +1,30 @@
++from unittest.mock import patch
++from django.test import TestCase, RequestFactory
++from apps.auth.middleware import RateLimitMiddleware
++
++
++class RateLimitTest(TestCase):
++    def setUp(self):
++        self.factory = RequestFactory()
++        self.middleware = RateLimitMiddleware(lambda r: None)
++
++    @patch("apps.auth.middleware.cache")
++    def test_rate_limit_exceeded(self, mock_cache):
++        mock_cache.get.return_value = 5
++        request = self.factory.post("/api/login/")
++        response = self.middleware(request)
++        self.assertEqual(response.status_code, 429)
++
